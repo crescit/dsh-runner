@@ -175,6 +175,33 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(carried.read_text(), "still no")
         self.assertIn("Acceptance failed", self.prompt(1))
 
+    def test_retry_is_a_fresh_session_with_a_digest_of_the_failed_one(self):
+        self.commit_cards(A01=card("A01", "Write ok"))
+        self.plan({"note": "FOUND: the header is at 0x280", "write": {"src/out.txt": "no"}},
+                  {"write": {"src/out.txt": "ok"}})
+        self.assertEqual(self.run_driver(), 0)
+        self.assertEqual(self.board()["A01"]["status"], "done")
+        argv1 = json.loads(Path(os.environ["FAKE_DSH_PLAN"] + ".argv1").read_text())
+        self.assertNotIn("--session-id", argv1)
+        self.assertIn("fresh session", self.prompt(1))
+        self.assertIn("FOUND: the header is at 0x280", self.prompt(1))
+
+    def test_logs_of_an_interrupted_run_are_archived_and_digested(self):
+        self.commit_cards(A01=card("A01", "Write ok"))
+        old = self.repo / "runs" / "board" / "A01" / "attempt-1"
+        old.mkdir(parents=True)
+        (old / "events.ndjson").write_text(json.dumps({"type": "thinking", "text": "EARLY FINDING: stride 52"}) + "\n")
+        carry = self.repo / "runs" / "board" / "A01" / "carry"
+        carry.mkdir()
+        (carry / "notes.json").write_text(json.dumps({"runs": [dict(
+            at="t", model="m", attempt=1, exit="stopped", minutes=1, acceptance="not run", accept_tail=[], final="",
+            investigated="bash: only a command list")]}))
+        self.plan({"write": {"src/out.txt": "ok"}})
+        self.assertEqual(self.run_driver(), 0)
+        self.assertIn("EARLY FINDING: stride 52", self.prompt(0))
+        self.assertNotIn("only a command list", self.prompt(0))
+        self.assertTrue(list((self.repo / "runs" / "board" / "A01").glob("prev-*-attempt-1")))
+
     def test_dependencies_run_in_order_and_gates_hold_only_themselves(self):
         self.commit_cards(A01=card("A01", "First"), A02=card("A02", "Gate", depends=["A01"], gate=True),
                           A03=card("A03", "Second", depends=["A01"], allowed=["src/second.txt"], expected="2"))

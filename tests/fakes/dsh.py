@@ -5,6 +5,7 @@ Each plan step is a dict:
     {"silent_fail": true}                     exit 1 with no output, like an unreachable model server
     {"write_allowed": "content"}              write content to every file the prompt allows (order-free plans)
     {"truncate": true}                        read a file, then end the turn at the output-token limit (exit 1)
+    {"note": "text"}                          emit a thinking event with that text
 Invocations beyond the plan behave like a session that only reads. `--version` prints a version, and with
 $FAKE_DSH_BROKEN set every launch fails like a missing interpreter (exit 127).
 """
@@ -40,6 +41,8 @@ def emit(event):
 
 
 emit({"type": "session", "sessionId": f"session-{index}"})
+if step.get("note"):
+    emit({"type": "thinking", "text": step["note"]})
 if "write_allowed" in step:
     allowed = prompt.split("Edit ONLY these files: ", 1)[1].split(". Any other", 1)[0].split(", ")
     step["write"] = {name: step["write_allowed"] for name in allowed}

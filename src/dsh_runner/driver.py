@@ -611,12 +611,15 @@ class Driver:
             # the card was already complete, so restore the checkout before the model run.
             self.revert(preflight_changes)
         prior = self.restore_carry(card)
-        earlier = self.archive_attempts(card)
-        if earlier and "Digest of the last run" not in prior:
-            digest = self.handoff(earlier)
-            if digest:
-                prior += ("\nDIGEST OF AN EARLIER, INTERRUPTED RUN OF THIS CARD (its notes and tool results; build on "
-                          "them, do not redo them):\n" + digest + "\n")
+        self.archive_attempts(card)
+        earlier = sorted((self.config.log_path / card.id).glob("prev-*-attempt-*"))
+        digest = self.handoff(earlier) if earlier else ""
+        if digest:
+            # The archived logs are the full record of earlier sessions (a carry saved by an older runner may hold
+            # only a list of commands), so their digest replaces the carry's.
+            prior = prior.split("Digest of the last run")[0] + (
+                "Digest of earlier sessions on this card (their notes and tool results; build on them, do not redo "
+                "them):\n" + digest + "\n")
         for attempt in range(1, self.config.attempts + 1):
             logdir = self.config.log_path / card.id / f"attempt-{attempt}"
             logdir.mkdir(parents=True, exist_ok=True)
