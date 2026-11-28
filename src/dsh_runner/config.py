@@ -42,6 +42,7 @@ class Config:
     # prefill). True resumes the failed session instead.
     resume_retries: bool = False
     handoff_chars: int = 8000
+    summary_chars: int = 30000
     infra_retries: int = 4
     infra_backoff_s: int = 60
     cooldown_s: int = 120
@@ -103,7 +104,7 @@ SECTIONS = {
     "runner": ("board", "branch", "planner_branch", "assignee", "cards_dir", "card_pattern", "log_dir",
                "setup", "ignored", "worker_rules", "env", "workers"),
     "dsh": ("home", "bin", "patch"),
-    "limits": ("run_timeout_min", "accept_timeout_min", "min_nudge_s", "attempts", "resume_retries", "handoff_chars", "infra_retries",
+    "limits": ("run_timeout_min", "accept_timeout_min", "min_nudge_s", "attempts", "resume_retries", "handoff_chars", "summary_chars", "infra_retries",
                "infra_backoff_s", "cooldown_s", "poll_s", "pause_file", "model_lock"),
 }
 PATHS = {"pause_file", "model_lock"}

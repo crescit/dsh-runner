@@ -171,6 +171,10 @@ with the start of their results, within `handoff_chars`. The card's carry keeps 
 attempt logs from an interrupted run are moved to `prev-<time>-attempt-N` and digested rather than overwritten. Set
 `resume_retries = true` to resume the failed session instead.
 
+Every stop and every failed attempt also writes `runs/board/<id>/SUMMARY.md` for people: each session's outcome
+(start, exit, minutes, tool calls, acceptance) and a longer digest of its notes and tool results (`summary_chars`).
+`dsh-runner summary <id>` regenerates and prints it from the saved logs at any time.
+
 PAUSE does the same to a runner that is mid-session, which then exits. A runner that is between cards, or waiting
 for a model slot, waits until the file is removed.
 
@@ -266,6 +270,7 @@ accept_timeout_min = 15
 attempts = 2
 resume_retries = false          # true: a retry resumes the failed DSH session instead of a fresh one plus a digest
 handoff_chars = 8000            # size of that digest (notes + recent tool results)
+summary_chars = 30000           # digest size in runs/board/<id>/SUMMARY.md
 infra_retries = 4
 infra_backoff_s = 60            # doubled on each retry
 cooldown_s = 120                # idle gap between model sessions (spares a shared model server)

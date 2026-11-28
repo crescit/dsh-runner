@@ -1,4 +1,4 @@
-"""Command line: dsh-runner run | sync | check."""
+"""Command line: dsh-runner run | sync | check | summary."""
 from __future__ import annotations
 
 import argparse
@@ -27,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--worker", type=int, help=argparse.SUPPRESS)  # set by the supervisor
     sub.add_parser("sync", help="mirror card files onto the board and exit")
     sub.add_parser("check", help="validate config, cards and tools without running anything")
+    summary = sub.add_parser("summary", help="write and print <log_dir>/<id>/SUMMARY.md for a card's sessions")
+    summary.add_argument("card", help="card id")
     args = parser.parse_args(argv)
 
     config = load(args.repo.resolve(), args.config)
@@ -45,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "check":
         return check(driver)
+    if args.command == "summary":
+        print(driver.write_summary(args.card).read_text())
+        return 0
     return driver.run(once=args.once, only=args.card)
 
 

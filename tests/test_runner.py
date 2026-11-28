@@ -185,6 +185,22 @@ class RunnerTest(unittest.TestCase):
         self.assertNotIn("--session-id", argv1)
         self.assertIn("fresh session", self.prompt(1))
         self.assertIn("FOUND: the header is at 0x280", self.prompt(1))
+        summary = (self.repo / "runs" / "board" / "A01" / "SUMMARY.md").read_text()
+        self.assertIn("attempt-1: started", summary)
+        self.assertIn("acceptance FAIL", summary)
+        self.assertIn("FOUND: the header is at 0x280", summary)
+
+    def test_summary_command_and_stop_write_a_summary(self):
+        from dsh_runner.cli import main
+        self.commit_cards(A01=card("A01", "Write ok"))
+        log = self.repo / "runs" / "board" / "A01" / "attempt-1"
+        log.mkdir(parents=True)
+        (log / "events.ndjson").write_text(json.dumps({"type": "thinking", "text": "looked at the header"}) + "\n")
+        (log / "result.json").write_text(json.dumps({"exit": "stopped", "minutes": 3.5, "tool_calls": 7}))
+        self.assertEqual(main(["-C", str(self.repo), "summary", "A01"]), 0)
+        text = (self.repo / "runs" / "board" / "A01" / "SUMMARY.md").read_text()
+        self.assertIn("exit stopped, 3.5 min, 7 tool calls", text)
+        self.assertIn("looked at the header", text)
 
     def test_logs_of_an_interrupted_run_are_archived_and_digested(self):
         self.commit_cards(A01=card("A01", "Write ok"))

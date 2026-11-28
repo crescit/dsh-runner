@@ -457,7 +457,7 @@ class Driver:
                 "\nRecent completed investigation/tool requests (reuse their results in this session):\n" +
                 "\n".join(calls[-16:]))
 
-    def handoff(self, logdirs: list[Path]) -> str:
+    def handoff(self, logdirs: list[Path], limit: int | None = None) -> str:
         """Digest of earlier sessions for a fresh retry, in two parts within `handoff_chars`: every note the model wrote
         (abbreviated, so early findings survive) and the most recent tool requests with the start of their results."""
         notes, steps = [], []
@@ -490,10 +490,42 @@ class Driver:
 
         if not notes and not steps:
             return ""
-        half = self.config.handoff_chars // 2
-        note_text = tail(notes, half)
-        step_text = tail(steps, self.config.handoff_chars - len(note_text))
+        limit = limit or self.config.handoff_chars
+        note_text = tail(notes, limit // 2)
+        step_text = tail(steps, limit - len(note_text))
         return "Its notes, in order:\n" + note_text + "\nIts most recent tool requests and results:\n" + step_text
+
+    def session_dirs(self, cid: str) -> list[Path]:
+        """Every session log of a card, oldest first: archived runs (prev-<time>-attempt-N), then the current one."""
+        base = self.config.log_path / cid
+        return sorted(base.glob("prev-*-attempt-*")) + sorted(p for p in base.glob("attempt-*") if p.is_dir())
+
+    def write_summary(self, cid: str) -> Path:
+        """Write <log_dir>/<id>/SUMMARY.md: each session's outcome and a digest of what it did, for people to read."""
+        dirs = self.session_dirs(cid)
+        lines = [f"# {cid}: what the sessions did", "", f"Updated {now()}.", "", "## Sessions", ""]
+        for d in dirs:
+            stats = {}
+            for name in ("result.json", "supervision.json"):
+                if (d / name).is_file():
+                    try:
+                        stats = json.loads((d / name).read_text())
+                        break
+                    except ValueError:
+                        pass
+            started = (datetime.fromtimestamp((d / "prompt.txt").stat().st_mtime, timezone.utc).isoformat(
+                timespec="seconds") if (d / "prompt.txt").is_file() else "?")
+            lines.append(f"- {d.name}: started {started}, exit {stats.get('exit', '?')}, "
+                         f"{stats.get('minutes', '?')} min, {stats.get('tool_calls', '?')} tool calls, "
+                         f"acceptance {stats.get('acceptance', 'not run')}")
+            if stats.get("accept_tail"):
+                lines.append("  acceptance tail: " + " | ".join(stats["accept_tail"]))
+        lines += ["", "## Digest (notes and tool results, oldest first)", "",
+                  self.handoff(dirs, limit=self.config.summary_chars) or "(no session events)", ""]
+        path = self.config.log_path / cid / "SUMMARY.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines))
+        return path
 
     def archive_attempts(self, card: Card) -> list[Path]:
         """Move attempt logs left by an earlier run of this card aside (new attempts reuse the names); return them."""
@@ -677,6 +709,7 @@ class Driver:
                 self.board.comment(tid, f"runner: stopped; attempt not counted; partial edits carried and "
                                                f"reverted: {partial}")
                 self.board.reclaim(tid, "runner stopped")
+                self.write_summary(card.id)
                 raise Stopped(card.id)
             after_worker = self.snapshot()
             touched = self.changed(before, after_worker)
@@ -742,6 +775,7 @@ class Driver:
                 continuation = None
             self.save_carry(card, card_start, stats, logdir, model)
             self.board.comment(tid, "runner: attempt {} failed: {}".format(attempt, " ".join(problems)[:1500]))
+            self.write_summary(card.id)
         # Blocked: the carry keeps the unfinished edits; reverting them keeps the tree clean for other cards.
         self.revert(self.changed(card_start, self.snapshot()))
         self.board.block(tid, "runner: attempts exhausted; see the card comments and carried work")
