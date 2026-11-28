@@ -443,7 +443,7 @@ class Driver:
         return gaps
 
     def evidence(self, logdir: Path, allowed: list[str]) -> str:
-        """Concrete discoveries from earlier sessions (tool requests, file state); never private reasoning."""
+        """Concrete discoveries from earlier sessions (tool requests, file state); see handoff() for the digest."""
         calls = []
         for path in sorted(logdir.glob("events*.ndjson")):
             for event in self.read_events(path):
@@ -456,6 +456,43 @@ class Driver:
         return ("Current allowed files: " + json.dumps(progress) +
                 "\nRecent completed investigation/tool requests (reuse their results in this session):\n" +
                 "\n".join(calls[-16:]))
+
+    def handoff(self, logdirs: list[Path]) -> str:
+        """Digest of earlier sessions for a fresh retry: the model's own notes and each tool request with the start of
+        its result, in order, trimmed to the most recent `handoff_chars`. Saves the next session from redoing them."""
+        lines = []
+        for logdir in logdirs:
+            for path in sorted(logdir.glob("events*.ndjson"), key=lambda p: p.stat().st_mtime):
+                calls = {}
+                for event in self.read_events(path):
+                    kind = event.get("type")
+                    if kind == "thinking" and event.get("text"):
+                        lines.append("note: " + " ".join(event["text"].split())[:400])
+                    elif kind == "tool_call":
+                        args = event.get("input", {})
+                        detail = args.get("file_path", args.get("command", args.get("pattern", "")))
+                        calls[event.get("callId")] = f"{event.get('tool')}: " + " ".join(str(detail).split())[:240]
+                    elif kind == "tool_result" and event.get("callId") in calls:
+                        result = " ".join(str(event.get("result", "")).split())[:300]
+                        lines.append(calls.pop(event["callId"]) + "\n  -> " + result)
+                    elif kind == "final" and event.get("text"):
+                        lines.append("final message: " + " ".join(event["text"].split())[:600])
+        text = "\n".join(lines)
+        limit = self.config.handoff_chars
+        if len(text) > limit:
+            text = "[earlier steps trimmed]\n" + text[-limit:]
+        return text
+
+    def archive_attempts(self, card: Card) -> list[Path]:
+        """Move attempt logs left by an earlier run of this card aside (new attempts reuse the names); return them."""
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        moved = []
+        for old in sorted((self.config.log_path / card.id).glob("attempt-*")):
+            if old.is_dir() and any(old.iterdir()):
+                dest = old.with_name(f"prev-{stamp}-{old.name}")
+                old.rename(dest)
+                moved.append(dest)
+        return moved
 
     def carry_dir(self, cid: str) -> Path:
         return self.config.log_path / cid / "carry"
@@ -478,7 +515,7 @@ class Driver:
             at=now(), model=model, attempt=stats.get("attempt"), exit=stats.get("exit"), minutes=stats.get("minutes"),
             acceptance=stats.get("acceptance"), accept_tail=stats.get("accept_tail", []),
             final=(stats.get("final") or "")[-1500:],
-            investigated=self.evidence(logdir, card.allowed).split("\n", 2)[-1][-2500:])])[-4:]
+            investigated=self.handoff([logdir]))])[-4:]
         carry.mkdir(parents=True, exist_ok=True)
         notes_path.write_text(json.dumps(notes, indent=2))
 
@@ -513,7 +550,7 @@ class Driver:
             if run["final"]:
                 lines.append("  its final message: " + run["final"].replace("\n", " ")[:800])
         if notes["runs"] and notes["runs"][-1]["investigated"]:
-            lines.append("Last run already inspected (reuse, do not re-read everything):\n" +
+            lines.append("Digest of the last run (its notes and tool results; build on them, do not redo them):\n" +
                          notes["runs"][-1]["investigated"])
         return "\n".join(lines) + "\n"
 
@@ -562,6 +599,12 @@ class Driver:
             # the card was already complete, so restore the checkout before the model run.
             self.revert(preflight_changes)
         prior = self.restore_carry(card)
+        earlier = self.archive_attempts(card)
+        if earlier and "Digest of the last run" not in prior:
+            digest = self.handoff(earlier)
+            if digest:
+                prior += ("\nDIGEST OF AN EARLIER, INTERRUPTED RUN OF THIS CARD (its notes and tool results; build on "
+                          "them, do not redo them):\n" + digest + "\n")
         for attempt in range(1, self.config.attempts + 1):
             logdir = self.config.log_path / card.id / f"attempt-{attempt}"
             logdir.mkdir(parents=True, exist_ok=True)
@@ -671,9 +714,17 @@ class Driver:
                 problems.append("No allowed file was changed.")
             if not ok:
                 problems.append("Acceptance failed. Last output lines:\n" + "\n".join(tail))
-            retry = ("\nPREVIOUS ATTEMPT FAILED. Your in-scope edits are still in place; fix them rather than starting "
-                     "over.\n" + "\n".join(problems) + "\n" + self.evidence(logdir, allowed))
-            continuation = stats.get("session")
+            if self.config.resume_retries:
+                retry = ("\nPREVIOUS ATTEMPT FAILED. Your in-scope edits are still in place; fix them rather than "
+                         "starting over.\n" + "\n".join(problems) + "\n" + self.evidence(logdir, allowed))
+                continuation = stats.get("session")
+            else:
+                retry = ("\nPREVIOUS ATTEMPT FAILED (this is a fresh session). Its in-scope edits are still in place; "
+                         "continue them rather than starting over.\n" + "\n".join(problems) + "\n" +
+                         self.evidence(logdir, allowed).split("\n", 1)[0] +
+                         "\nDigest of the failed session (its notes and tool results; build on them, do not redo "
+                         "them):\n" + self.handoff([logdir]))
+                continuation = None
             self.save_carry(card, card_start, stats, logdir, model)
             self.board.comment(tid, "runner: attempt {} failed: {}".format(attempt, " ".join(problems)[:1500]))
         # Blocked: the carry keeps the unfinished edits; reverting them keeps the tree clean for other cards.
