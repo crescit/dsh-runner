@@ -163,7 +163,13 @@ See [`examples/cards/A01-example.md`](examples/cards/A01-example.md).
 
 STOP takes effect immediately: a running session is killed, the card's partial edits are saved under
 `runs/board/<id>/carry/` and reverted, the task is released, and the runner exits. The attempt is not counted, and
-the next run restores those edits and tells the model what earlier attempts found.
+the next run restores those edits and hands the model a digest of the earlier sessions (see below).
+
+Failed attempts are not resumed: a retry starts a fresh DSH session (a long resumed session is slow to prefill) and
+gets a digest of the failed one instead: every note the model wrote, abbreviated, plus its most recent tool requests
+with the start of their results, within `handoff_chars`. The card's carry keeps the same digest for later runs, and
+attempt logs from an interrupted run are moved to `prev-<time>-attempt-N` and digested rather than overwritten. Set
+`resume_retries = true` to resume the failed session instead.
 
 PAUSE does the same to a runner that is mid-session, which then exits. A runner that is between cards, or waiting
 for a model slot, waits until the file is removed.
@@ -258,6 +264,8 @@ patch = "docs/model.patch.yml"  # repository patch passed to `dsh --profile head
 run_timeout_min = 30            # hard cap per attempt, nudges included
 accept_timeout_min = 15
 attempts = 2
+resume_retries = false          # true: a retry resumes the failed DSH session instead of a fresh one plus a digest
+handoff_chars = 8000            # size of that digest (notes + recent tool results)
 infra_retries = 4
 infra_backoff_s = 60            # doubled on each retry
 cooldown_s = 120                # idle gap between model sessions (spares a shared model server)

@@ -458,30 +458,42 @@ class Driver:
                 "\n".join(calls[-16:]))
 
     def handoff(self, logdirs: list[Path]) -> str:
-        """Digest of earlier sessions for a fresh retry: the model's own notes and each tool request with the start of
-        its result, in order, trimmed to the most recent `handoff_chars`. Saves the next session from redoing them."""
-        lines = []
+        """Digest of earlier sessions for a fresh retry, in two parts within `handoff_chars`: every note the model wrote
+        (abbreviated, so early findings survive) and the most recent tool requests with the start of their results."""
+        notes, steps = [], []
         for logdir in logdirs:
             for path in sorted(logdir.glob("events*.ndjson"), key=lambda p: p.stat().st_mtime):
                 calls = {}
                 for event in self.read_events(path):
                     kind = event.get("type")
                     if kind == "thinking" and event.get("text"):
-                        lines.append("note: " + " ".join(event["text"].split())[:400])
+                        notes.append("- " + " ".join(event["text"].split())[:220])
+                    elif kind == "final" and event.get("text"):
+                        notes.append("- final message: " + " ".join(event["text"].split())[:600])
                     elif kind == "tool_call":
                         args = event.get("input", {})
                         detail = args.get("file_path", args.get("command", args.get("pattern", "")))
-                        calls[event.get("callId")] = f"{event.get('tool')}: " + " ".join(str(detail).split())[:240]
+                        calls[event.get("callId")] = f"{event.get('tool')}: " + " ".join(str(detail).split())[:200]
                     elif kind == "tool_result" and event.get("callId") in calls:
                         result = " ".join(str(event.get("result", "")).split())[:300]
-                        lines.append(calls.pop(event["callId"]) + "\n  -> " + result)
-                    elif kind == "final" and event.get("text"):
-                        lines.append("final message: " + " ".join(event["text"].split())[:600])
-        text = "\n".join(lines)
-        limit = self.config.handoff_chars
-        if len(text) > limit:
-            text = "[earlier steps trimmed]\n" + text[-limit:]
-        return text
+                        steps.append(calls.pop(event["callId"]) + "\n  -> " + result)
+
+        def tail(lines: list[str], limit: int) -> str:
+            kept, size = [], 0
+            for line in reversed(lines):
+                if size + len(line) + 1 > limit:
+                    kept.append("[earlier entries trimmed]")
+                    break
+                kept.append(line)
+                size += len(line) + 1
+            return "\n".join(reversed(kept))
+
+        if not notes and not steps:
+            return ""
+        half = self.config.handoff_chars // 2
+        note_text = tail(notes, half)
+        step_text = tail(steps, self.config.handoff_chars - len(note_text))
+        return "Its notes, in order:\n" + note_text + "\nIts most recent tool requests and results:\n" + step_text
 
     def archive_attempts(self, card: Card) -> list[Path]:
         """Move attempt logs left by an earlier run of this card aside (new attempts reuse the names); return them."""

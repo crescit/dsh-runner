@@ -41,7 +41,7 @@ class Config:
     # Retries start a fresh DSH session fed a digest of the failed one (long resumed sessions are slow to
     # prefill). True resumes the failed session instead.
     resume_retries: bool = False
-    handoff_chars: int = 6000
+    handoff_chars: int = 8000
     infra_retries: int = 4
     infra_backoff_s: int = 60
     cooldown_s: int = 120
